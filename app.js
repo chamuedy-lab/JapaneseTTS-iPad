@@ -1,5 +1,5 @@
 const $=x=>document.getElementById(x), ed=$('editor'), synth=window.speechSynthesis;
-let dict=JSON.parse(localStorage.jpDict||'{}'),voices=[],chunks=[],idx=0,active=false,paused=false,editingWord=null;
+let dict=JSON.parse(localStorage.jpDict||'{}'),voices=[],voiceOptions=[],chunks=[],idx=0,active=false,paused=false,editingWord=null;
 function text(){return ed.innerText.replace(/\r/g,'')}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 ed.textContent=localStorage.jpText||'';function count(){$('total').textContent=text().length}ed.oninput=()=>{localStorage.jpText=text();count()};count();
 function toKatakana(s){return s.replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60))}
@@ -9,10 +9,35 @@ function makeChunks(t,pos){let out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g,m;
 function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="speaking">'+esc(t.slice(c.a,c.b))+'</span>'+esc(t.slice(c.b));let s=ed.querySelector('.speaking');if(s){let r=s.getBoundingClientRect(),e=ed.getBoundingClientRect();if(r.top<e.top||r.bottom>e.bottom)s.scrollIntoView({block:'center'})}$('position').textContent=c.b;$('progress').textContent=`${idx+1}/${chunks.length} 文`}
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';$('progress').textContent='';count()}
 function replaceWords(t){for(let k of Object.keys(dict).sort((a,b)=>b.length-a.length))t=t.split(k).join(dict[k]);return t}
-function next(){if(!active||idx>=chunks.length){finish();return}let c=chunks[idx];paint(c);let u=new SpeechSynthesisUtterance(replaceWords(c.t));u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;let v=voices.find(x=>x.name===$('voice').value);if(v)u.voice=v;u.onend=()=>{if(active){idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
+function next(){if(!active||idx>=chunks.length){finish();return}let c=chunks[idx];paint(c);let u=new SpeechSynthesisUtterance(replaceWords(c.t));u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;let v=getSelectedVoice();if(v)u.voice=v;u.onend=()=>{if(active){idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
 $('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textContent='読み上げ中';return}let p=caret(),s=getSelection();if(s.toString()&&s.rangeCount){let r=s.getRangeAt(0),q=r.cloneRange();q.selectNodeContents(ed);q.setEnd(r.startContainer,r.startOffset);p=q.toString().length}synth.cancel();chunks=makeChunks(text(),p);if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;active=true;$('status').textContent='読み上げ中';next()};
 $('pause').onclick=()=>{if(active&&!paused){synth.pause();paused=true;$('status').textContent='一時停止中'}};$('stop').onclick=()=>{synth.cancel();finish()};
-function voiceLoad(){voices=synth.getVoices();let old=$('voice').value;$('voice').innerHTML='<option value="">システム標準（日本語）</option>';voices.filter(v=>/^ja/i.test(v.lang)).forEach(v=>{let o=document.createElement('option');o.value=v.name;o.textContent=v.name+' ('+v.lang+')';$('voice').append(o)});$('voice').value=old}voiceLoad();synth.onvoiceschanged=voiceLoad;
+function voiceIdentity(v){return [v.voiceURI||'',v.name||'',v.lang||''].join('\u241f')}
+function getSelectedVoice(){const value=$('voice').value;if(value==='')return null;const n=Number(value);return Number.isInteger(n)?(voiceOptions[n]||null):null}
+function updateVoiceInfo(){const n=voiceOptions.length;if(n){$('voiceInfo').textContent=`Safariが公開している日本語音声：${n}件。選択した音声はこのiPadに保存されます。`;}else{$('voiceInfo').textContent='Safariから日本語音声を取得できていません。［一覧を更新］を押してください。';}}
+function voiceLoad(){
+  const current=getSelectedVoice();
+  const wanted=current?voiceIdentity(current):(localStorage.jpVoiceKey||'');
+  const fetched=Array.from(synth.getVoices()||[]);
+  if(fetched.length)voices=fetched;
+  voiceOptions=voices.filter(v=>/^ja(?:-|$)/i.test(v.lang||''));
+  const select=$('voice');
+  select.innerHTML='';
+  const automatic=document.createElement('option');automatic.value='';automatic.textContent='システム標準（日本語）';select.append(automatic);
+  voiceOptions.forEach((v,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=`${v.name||'名称不明'}（${v.lang||'言語不明'}${v.localService===false?'・ネットワーク':'・端末内'}）`;select.append(o)});
+  const found=voiceOptions.findIndex(v=>voiceIdentity(v)===wanted);
+  select.value=found>=0?String(found):'';
+  updateVoiceInfo();
+}
+function refreshVoiceList(){voiceLoad();setTimeout(voiceLoad,300);setTimeout(voiceLoad,1200);}
+voiceLoad();
+if(typeof synth.addEventListener==='function')synth.addEventListener('voiceschanged',voiceLoad);
+synth.onvoiceschanged=voiceLoad;
+$('voice').onchange=()=>{const v=getSelectedVoice();if(v)localStorage.jpVoiceKey=voiceIdentity(v);else delete localStorage.jpVoiceKey;updateVoiceInfo()};
+$('refreshVoices').onclick=refreshVoiceList;
+$('testVoice').onclick=()=>{synth.cancel();if(active)finish();const u=new SpeechSynthesisUtterance('これは選択した音声の試聴です。日本語の読み上げを確認しています。');u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;const v=getSelectedVoice();if(v)u.voice=v;$('status').textContent='音声試聴中';u.onend=()=>{$('status').textContent='待機中'};u.onerror=()=>{$('status').textContent='音声エラー'};synth.speak(u)};
+addEventListener('pageshow',refreshVoiceList);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVoiceList()});
 for(let [id,key,def] of [['rate','jpRate','1'],['pitch','jpPitch','1']]){let el=$(id);el.value=localStorage[key]||def;let out=$(id+'V');let upd=()=>{out.textContent=(+el.value).toFixed(2);localStorage[key]=el.value};el.oninput=upd;upd()}
 function render(){let root=$('entries'),q=$('dictSearch').value.trim().toLocaleLowerCase();root.innerHTML='';let keys=Object.keys(dict).sort().filter(k=>k.toLocaleLowerCase().includes(q)||String(dict[k]).toLocaleLowerCase().includes(q));$('dictCount').textContent=`${keys.length}語 / ${Object.keys(dict).length}語`;if(!keys.length){root.textContent=q?'該当する辞書がありません。':'辞書はまだ登録されていません。';return}for(let k of keys){let row=document.createElement('div');row.className='entry';let span=document.createElement('span');span.className='entryText';span.textContent=k+' → '+dict[k];let actions=document.createElement('div');actions.className='entryActions';let edit=document.createElement('button');edit.type='button';edit.className='editBtn';edit.textContent='編集';edit.onclick=()=>startEdit(k);let del=document.createElement('button');del.type='button';del.className='deleteBtn';del.textContent='削除';del.onclick=()=>{if(confirm(`「${k}」を削除しますか？`)){delete dict[k];if(editingWord===k)cancelEdit();saveDict()}};actions.append(edit,del);row.append(span,actions);root.append(row)}}
 function saveDict(){localStorage.jpDict=JSON.stringify(dict);render()}
