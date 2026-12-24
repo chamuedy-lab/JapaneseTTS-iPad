@@ -10,7 +10,7 @@ function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="sp
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';count()}
 function replaceWords(t){for(let k of Object.keys(dict).sort((a,b)=>b.length-a.length))t=t.split(k).join(dict[k]);return t}
 function next(){if(!active||idx>=chunks.length){finish();return}let c=chunks[idx];paint(c);let u=new SpeechSynthesisUtterance(replaceWords(c.t));u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;let v=getSelectedVoice();if(v)u.voice=v;u.onend=()=>{if(active){idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
-$('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textContent='読み上げ中';return}let p=caret(),s=getSelection();if(s.toString()&&s.rangeCount){let r=s.getRangeAt(0),q=r.cloneRange();q.selectNodeContents(ed);q.setEnd(r.startContainer,r.startOffset);p=q.toString().length}synth.cancel();chunks=makeChunks(text(),p);if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;active=true;$('status').textContent='読み上げ中';next()};
+$('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textContent='読み上げ中';return}let p=caret(),s=getSelection();if(s.toString()&&s.rangeCount){let r=s.getRangeAt(0),q=r.cloneRange();q.selectNodeContents(ed);q.setEnd(r.startContainer,r.startOffset);p=q.toString().length}synth.cancel();const sourceText=text();chunks=makeChunks(sourceText,p);if(!chunks.length&&sourceText.trim()){chunks=makeChunks(sourceText,0)}if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;active=true;$('status').textContent='読み上げ中';next()};
 $('pause').onclick=()=>{if(active&&!paused){synth.pause();paused=true;$('status').textContent='一時停止中'}};$('stop').onclick=()=>{synth.cancel();finish()};
 function voiceIdentity(v){return [v.voiceURI||'',v.name||'',v.lang||''].join('\u241f')}
 function getSelectedVoice(){const value=$('voice').value;if(value==='')return null;const n=Number(value);return Number.isInteger(n)?(voiceOptions[n]||null):null}
@@ -53,10 +53,17 @@ function parseCSV(source){const rows=[];let row=[],field='',quoted=false;for(let
 function decodeCSV(buffer){const bytes=new Uint8Array(buffer);let encoding='utf-8';if(bytes.length>=2&&bytes[0]===0xff&&bytes[1]===0xfe)encoding='utf-16le';else if(bytes.length>=2&&bytes[0]===0xfe&&bytes[1]===0xff)encoding='utf-16be';else if(!(bytes.length>=3&&bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf)){try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch(_){encoding='shift_jis'}}try{return new TextDecoder(encoding).decode(bytes).replace(/^\uFEFF/,'')}catch(_){throw new Error('文字コードを判定できません。UTF-8またはShift-JISのCSVを使用してください。')}}
 function readFileBuffer(file){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('ファイルを読み込めませんでした。もう一度選択してください。'));reader.readAsArrayBuffer(file)})}
 $('import').onchange=async e=>{const file=e.target.files&&e.target.files[0];if(!file)return;try{const source=decodeCSV(await readFileBuffer(file)),rows=parseCSV(source);if(!rows.length)throw new Error('CSVにデータがありません。');const headers=rows[0].map(v=>v.trim().replace(/^\uFEFF/,''));const wi=headers.findIndex(v=>['登録文字','単語','登録語','文字'].includes(v)),ri=headers.findIndex(v=>['読み方','読み','よみ'].includes(v));if(wi<0||ri<0)throw new Error('見出しが認識できません。「登録文字,読み方」の形式を確認してください。');let added=0,updated=0,skipped=0,converted=0;for(const row of rows.slice(1)){const word=(row[wi]||'').trim(),raw=(row[ri]||'').trim(),reading=toKatakana(raw);if(!word||!reading||!validReading(reading)){skipped++;continue}if(raw!==reading)converted++;if(Object.prototype.hasOwnProperty.call(dict,word))updated++;else added++;dict[word]=reading}saveDict();alert(`辞書の読み込みが完了しました。\n新規登録：${added}件\n更新：${updated}件\nひらがなから変換：${converted}件\nスキップ：${skipped}件\n辞書の合計：${Object.keys(dict).length}件`)}catch(err){alert('CSVを読み込めませんでした。\n'+(err&&err.message?err.message:'原因不明のエラーです。'))}finally{e.target.value=''}};
-$('clear').onclick=()=>{
-  // 先に保存内容と読み上げ状態を空にし、finish()による旧文章の復元を防ぐ。
-  active=false;paused=false;chunks=[];idx=0;localStorage.jpText='';
-  synth.cancel();ed.replaceChildren();$('status').textContent='待機中';count();
-  ed.focus();
-};render();
+$('clear').addEventListener('click',e=>{
+  // iPhone Safari対策：読み上げを無効化してから、編集欄・保存データを明示的に空にする。
+  e.preventDefault();e.stopPropagation();
+  active=false;paused=false;chunks=[];idx=0;
+  synth.cancel();
+  ed.blur();
+  ed.replaceChildren();ed.textContent='';
+  localStorage.removeItem('jpText');
+  const selection=window.getSelection();if(selection)selection.removeAllRanges();
+  $('status').textContent='待機中';$('total').textContent='0';
+  ed.dispatchEvent(new Event('input',{bubbles:true}));
+  count();
+});render();
 if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
