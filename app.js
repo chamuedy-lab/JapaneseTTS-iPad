@@ -14,7 +14,7 @@ document.addEventListener('selectionchange',rememberCaret);
 ed.addEventListener('blur',rememberCaret,true);
 $('play').addEventListener('pointerdown',()=>rememberCaret());
 $('play').addEventListener('touchstart',()=>rememberCaret(),{passive:true});
-function makeChunks(t,pos){let out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g,m;while(m=re.exec(t)){if(m.index+m[0].length>pos&&m[0].trim())out.push({a:m.index,b:m.index+m[0].length,t:m[0]})}return out}
+function makeChunks(t,pos){let out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g,m;while(m=re.exec(t)){const end=m.index+m[0].length;if(end<=pos||!m[0].trim())continue;const start=Math.max(m.index,pos);const part=t.slice(start,end);if(part.trim())out.push({a:start,b:end,t:part})}return out}
 function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="speaking">'+esc(t.slice(c.a,c.b))+'</span>'+esc(t.slice(c.b));let s=ed.querySelector('.speaking');if(s){let r=s.getBoundingClientRect(),e=ed.getBoundingClientRect();if(r.top<e.top||r.bottom>e.bottom)s.scrollIntoView({block:'center'})}}
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';count()}
 function replaceWords(t){for(let k of Object.keys(dict).sort((a,b)=>b.length-a.length))t=t.split(k).join(dict[k]);return t}
