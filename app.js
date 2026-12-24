@@ -9,7 +9,11 @@ function rememberCaret(){const p=caret();if(p!==null)savedCaret=p}
 // iOS Safari may move focus to the button and clear the live selection before click fires.
 // Keep the last valid caret/selection-start offset while the editor is active.
 document.addEventListener('selectionchange',rememberCaret);
-['keyup','mouseup','touchend','input','blur'].forEach(type=>ed.addEventListener(type,()=>{if(type==='blur')return;rememberCaret()}));
+['keyup','mouseup','touchend','input','click'].forEach(type=>ed.addEventListener(type,rememberCaret));
+// Save the editor offset synchronously while focus is leaving the editor (e.g. tapping Play).
+ed.addEventListener('blur',rememberCaret,true);
+$('play').addEventListener('pointerdown',()=>rememberCaret());
+$('play').addEventListener('touchstart',()=>rememberCaret(),{passive:true});
 function makeChunks(t,pos){let out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g,m;while(m=re.exec(t)){if(m.index+m[0].length>pos&&m[0].trim())out.push({a:m.index,b:m.index+m[0].length,t:m[0]})}return out}
 function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="speaking">'+esc(t.slice(c.a,c.b))+'</span>'+esc(t.slice(c.b));let s=ed.querySelector('.speaking');if(s){let r=s.getBoundingClientRect(),e=ed.getBoundingClientRect();if(r.top<e.top||r.bottom>e.bottom)s.scrollIntoView({block:'center'})}}
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';count()}
