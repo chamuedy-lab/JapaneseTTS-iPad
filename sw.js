@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jp-tts-cache-v1.0.24';
+const CACHE_NAME = 'jp-tts-cache-v1.0.25';
 const APP_FILES = ['./','./index.html','./style.css','./app.js','./manifest.webmanifest','./icons/apple-touch-icon.png','./icons/icon-192.png','./icons/icon-512.png'];
 self.addEventListener('install', event => {event.waitUntil((async()=>{const cache=await caches.open(CACHE_NAME);await cache.addAll(APP_FILES);await self.skipWaiting()})())});
 self.addEventListener('activate', event => {event.waitUntil((async()=>{const keys=await caches.keys();await Promise.all(keys.filter(key=>key.startsWith('jp-tts-cache-')&&key!==CACHE_NAME).map(key=>caches.delete(key)));await self.clients.claim()})())});

@@ -1,33 +1,40 @@
 const $=x=>document.getElementById(x), ed=$('editor'), synth=window.speechSynthesis;
 let dict=JSON.parse(localStorage.jpDict||'{}'),chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0,progressPos=0;
 function text(){
-  // contenteditableの取得結果がiOS Safariで空になる場合に備え、複数の方法で本文を取得する。
-  let value='';
-  try{if(typeof ed.innerText==='string')value=ed.innerText}catch(_){}
-  if(!value){try{value=ed.textContent||''}catch(_){}}
-  if(!value){
-    try{const range=document.createRange();range.selectNodeContents(ed);value=range.toString()||''}catch(_){}
+  // iOS SafariのcontenteditableはinnerTextの結果が不安定なことがあるため、
+  // innerTextではなくDOMのテキストノードを直接たどって本文を取得する。
+  function collect(node){
+    if(node.nodeType===3)return node.nodeValue||'';
+    if(node.nodeType!==1)return '';
+    const tag=(node.tagName||'').toUpperCase();
+    if(tag==='BR')return '\n';
+    let result='';
+    for(let child=node.firstChild;child;child=child.nextSibling)result+=collect(child);
+    if((tag==='DIV'||tag==='P'||tag==='LI')&&result&&!result.endsWith('\n'))result+='\n';
+    return result;
   }
-  if(!value && ed.innerHTML){
-    // BRやブロック要素の改行を保ちながらHTMLから文字列を復元する。
-    const holder=document.createElement('div');holder.innerHTML=ed.innerHTML;
-    holder.querySelectorAll('br').forEach(br=>br.replaceWith(document.createTextNode('\n')));
-    holder.querySelectorAll('div,p,li').forEach(el=>el.appendChild(document.createTextNode('\n')));
-    value=holder.textContent||'';
-  }
-  const normalized=String(value||'').replace(/\r/g,'').replace(/\u200b/g,'').replace(/\ufeff/g,'');
-  return normalized.replace(/^[\n]+|[\n]+$/g,'');
+  let value=collect(ed);
+  value=String(value||'').replace(/\r\n?/g,'\n').replace(/[\u200b\ufeff]/g,'');
+  return value.replace(/^\n+|\n+$/g,'');
 }function totalChars(){return Array.from(text()).length}
 function updateProgress(pos){const total=totalChars();progressPos=Math.max(0,Math.min(total,Number(pos)||0));$('progress').textContent=`${progressPos.toLocaleString('ja-JP')}/${total.toLocaleString('ja-JP')}文字目`}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 ed.textContent=localStorage.jpText||'';
 function count(){const total=totalChars();$('total').textContent=total.toLocaleString('ja-JP');updateProgress(progressPos)}
 function syncEditor(){const value=text();localStorage.jpText=value;rememberCaret();count()}
-ed.addEventListener('input',syncEditor);
-ed.addEventListener('keyup',syncEditor);
-ed.addEventListener('compositionend',()=>setTimeout(syncEditor,0));
-ed.addEventListener('paste',()=>setTimeout(syncEditor,0));
-ed.addEventListener('drop',()=>setTimeout(syncEditor,0));
+function scheduleEditorSync(){setTimeout(syncEditor,0)}
+// 入力イベントだけに依存せず、iOS SafariのIME確定・貼り付け・切り取りも拾う。
+['input','keyup'].forEach(type=>ed.addEventListener(type,syncEditor));
+['beforeinput','compositionend','paste','drop','cut'].forEach(type=>ed.addEventListener(type,scheduleEditorSync));
+// Safariでinputイベントが発生しない編集操作も、DOMの変更を監視して文字数へ反映する。
+if(window.MutationObserver){
+  const editorObserver=new MutationObserver(()=>{
+    const value=text();
+    try{localStorage.jpText=value}catch(_){}
+    count();
+  });
+  editorObserver.observe(ed,{childList:true,subtree:true,characterData:true});
+}
 count();
 function toKatakana(s){return String(s).replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60))}
 // 以前に登録した読み方も表示・読み上げ時にはカタカナに統一する。

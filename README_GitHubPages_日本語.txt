@@ -1,4 +1,4 @@
-﻿日本語読み上げ iPad Webアプリ v1.0.21（GitHub Pages導入用）
+日本語読み上げ iPad Webアプリ v1.0.21（GitHub Pages導入用）
 
 ■ v1.0.21の変更
 ・試聴ボタンの発話開始をタップ操作内で直接実行するよう修正。iOS Safariで無音になる原因となり得るsetTimeoutを削除。
