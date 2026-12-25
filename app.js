@@ -51,9 +51,10 @@ $('testVoice').onclick=()=>{
   $('status').textContent='端末の設定音声を試聴中';
   u.onend=()=>{$('status').textContent='待機中'};
   u.onerror=()=>{$('status').textContent='音声エラー'};
-  // iOS 12 Safariではcancel直後の発話が不安定な場合があるため短く待つ。
-  // u.voiceは設定しない（端末側の音声設定を優先する）。
-  setTimeout(()=>synth.speak(u),120);
+  // iOS Safariでは発話開始をユーザーのタップ操作中に行う必要がある。
+  // setTimeoutを挟むと操作との関連が切れ、無音になる場合がある。
+  // u.voiceは設定せず、端末側の音声設定を優先する。
+  synth.speak(u);
 };
 for(let [id,key,def] of [['rate','jpRate','1'],['pitch','jpPitch','1']]){let el=$(id);el.value=localStorage[key]||def;let out=$(id+'V');let upd=()=>{out.textContent=(+el.value).toFixed(2);localStorage[key]=el.value};el.oninput=upd;upd()}
 function render(){let root=$('entries'),q=$('dictSearch').value.trim().toLocaleLowerCase();root.innerHTML='';let keys=Object.keys(dict).sort().filter(k=>k.toLocaleLowerCase().includes(q)||String(dict[k]).toLocaleLowerCase().includes(q));$('dictCount').textContent=`${keys.length}語 / ${Object.keys(dict).length}語`;if(!keys.length){root.textContent=q?'該当する辞書がありません。':'辞書はまだ登録されていません。';return}for(let k of keys){let row=document.createElement('div');row.className='entry';let span=document.createElement('span');span.className='entryText';span.textContent=k+' → '+dict[k];let actions=document.createElement('div');actions.className='entryActions';let edit=document.createElement('button');edit.type='button';edit.className='editBtn';edit.textContent='編集';edit.onclick=()=>startEdit(k);let del=document.createElement('button');del.type='button';del.className='deleteBtn';del.textContent='削除';del.onclick=()=>{if(confirm(`「${k}」を削除しますか？`)){delete dict[k];if(editingWord===k)cancelEdit();saveDict()}};actions.append(edit,del);row.append(span,actions);root.append(row)}}
