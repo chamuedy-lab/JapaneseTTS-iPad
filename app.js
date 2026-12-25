@@ -1,25 +1,39 @@
 const $=x=>document.getElementById(x), ed=$('editor'), synth=window.speechSynthesis;
 let dict=JSON.parse(localStorage.jpDict||'{}'),voices=[],voiceOptions=[],chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0;
-function text(){return ed.innerText.replace(/\r/g,'')}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function text(){
+  // iOS 12 Safari can report a newline for an otherwise empty contenteditable.
+  if(!ed.textContent && !ed.querySelector('img,video,audio')) return '';
+  const value=typeof ed.innerText==='string'?ed.innerText:ed.textContent;
+  const normalized=String(value||'').replace(/\r/g,'').replace(/\u200b/g,'').replace(/\ufeff/g,'');
+  if(!normalized.replace(/[\s\u00a0]/g,'')) return '';
+  return normalized;
+}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 ed.textContent=localStorage.jpText||'';function count(){$('total').textContent=Array.from(text()).length}ed.oninput=()=>{localStorage.jpText=text();rememberCaret();count()};count();
 function toKatakana(s){return s.replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60))}
 function validReading(s){return /^[ァ-ヺー・\u3000 ]+$/.test(s)}
 function caret(){const s=window.getSelection();if(!s||!s.rangeCount)return null;const r=s.getRangeAt(0);if(!ed.contains(r.startContainer))return null;try{const p=document.createRange();p.selectNodeContents(ed);p.setEnd(r.startContainer,r.startOffset);return p.toString().length}catch(_){return null}}
-function rememberCaret(){const p=caret();if(p!==null)savedCaret=p}
+function rememberCaret(){
+  const p=caret();
+  if(p!==null && isFinite(p)) savedCaret=Math.max(0,p);
+}
 // iOS Safari may move focus to the button and clear the live selection before click fires.
 // Keep the last valid caret/selection-start offset while the editor is active.
 document.addEventListener('selectionchange',rememberCaret);
 ['keyup','mouseup','touchend','input','click'].forEach(type=>ed.addEventListener(type,rememberCaret));
+document.addEventListener('touchstart',function(e){
+  // iOS 12 may blur contenteditable before the button click handler runs.
+  if(e.target===$('play') || e.target===$('pause') || e.target===$('stop') || e.target===$('clear')) rememberCaret();
+},true);
 // Save the editor offset synchronously while focus is leaving the editor (e.g. tapping Play).
 ed.addEventListener('blur',rememberCaret,true);
-$('play').addEventListener('pointerdown',()=>rememberCaret());
+if('onpointerdown' in window)$('play').addEventListener('pointerdown',()=>rememberCaret());
 $('play').addEventListener('touchstart',()=>rememberCaret(),{passive:true});
 function makeChunks(t,pos){let out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g,m;while(m=re.exec(t)){const end=m.index+m[0].length;if(end<=pos||!m[0].trim())continue;const start=Math.max(m.index,pos);const part=t.slice(start,end);if(part.trim())out.push({a:start,b:end,t:part})}return out}
 function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="speaking">'+esc(t.slice(c.a,c.b))+'</span>'+esc(t.slice(c.b));let s=ed.querySelector('.speaking');if(s){let r=s.getBoundingClientRect(),e=ed.getBoundingClientRect();if(r.top<e.top||r.bottom>e.bottom)s.scrollIntoView({block:'center'})}}
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';count()}
 function replaceWords(t){for(let k of Object.keys(dict).sort((a,b)=>b.length-a.length))t=t.split(k).join(dict[k]);return t}
 function next(){if(!active||idx>=chunks.length){finish();return}let c=chunks[idx];paint(c);let u=new SpeechSynthesisUtterance(replaceWords(c.t));u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;let v=getSelectedVoice();if(v)u.voice=v;u.onend=()=>{if(active){idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
-$('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textContent='読み上げ中';return}const liveCaret=caret();let p=liveCaret===null?savedCaret:liveCaret;if(liveCaret!==null)savedCaret=liveCaret;synth.cancel();const sourceText=text();const endOfText=sourceText.trimEnd().length;
+$('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textContent='読み上げ中';return}const liveCaret=caret();let p=liveCaret===null?savedCaret:liveCaret;if(liveCaret!==null)savedCaret=liveCaret;synth.cancel();const sourceText=text();const endOfText=sourceText.replace(/\s+$/,'').length;
 // 末尾位置なら先頭へ戻し、途中位置なら保存した位置から開始する。
 p=Math.max(0,Math.min(p,endOfText));if(p>=endOfText)p=0;chunks=makeChunks(sourceText,p);if(!chunks.length&&sourceText.trim()){chunks=makeChunks(sourceText,0)}if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;active=true;$('status').textContent='読み上げ中';next()};
 $('pause').onclick=()=>{if(active&&!paused){synth.pause();paused=true;$('status').textContent='一時停止中'}};$('stop').onclick=()=>{synth.cancel();finish()};
@@ -70,11 +84,12 @@ $('clear').addEventListener('click',e=>{
   active=false;paused=false;chunks=[];idx=0;
   synth.cancel();
   ed.blur();
-  ed.replaceChildren();ed.textContent='';savedCaret=0;
+  // replaceChildren() is unavailable in older iOS Safari (including iOS 12).
+  while(ed.firstChild)ed.removeChild(ed.firstChild);
+  ed.textContent='';savedCaret=0;
   localStorage.removeItem('jpText');
   const selection=window.getSelection();if(selection)selection.removeAllRanges();
   $('status').textContent='待機中';$('total').textContent='0';
-  ed.dispatchEvent(new Event('input',{bubbles:true}));
   count();
 });render();
 if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
