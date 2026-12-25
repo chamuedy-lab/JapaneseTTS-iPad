@@ -1,5 +1,5 @@
 const $=x=>document.getElementById(x), ed=$('editor'), synth=window.speechSynthesis;
-let dict=JSON.parse(localStorage.jpDict||'{}'),chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0;
+let dict=JSON.parse(localStorage.jpDict||'{}'),chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0,progressPos=0;
 function text(){
   // iOS 12 Safari can report a newline for an otherwise empty contenteditable.
   if(!ed.textContent && !ed.querySelector('img,video,audio')) return '';
@@ -7,8 +7,10 @@ function text(){
   const normalized=String(value||'').replace(/\r/g,'').replace(/\u200b/g,'').replace(/\ufeff/g,'');
   if(!normalized.replace(/[\s\u00a0]/g,'')) return '';
   return normalized;
-}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-ed.textContent=localStorage.jpText||'';function count(){$('total').textContent=Array.from(text()).length}ed.oninput=()=>{localStorage.jpText=text();rememberCaret();count()};count();
+}function totalChars(){return Array.from(text()).length}
+function updateProgress(pos){progressPos=Math.max(0,Math.min(totalChars(),pos|0));$('progress').textContent=`${progressPos.toLocaleString('ja-JP')}/${totalChars().toLocaleString('ja-JP')}文字目`}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+ed.textContent=localStorage.jpText||'';function count(){$('total').textContent=totalChars();updateProgress(progressPos)}ed.oninput=()=>{localStorage.jpText=text();rememberCaret();count()};count();
 function toKatakana(s){return String(s).replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60))}
 // 以前に登録した読み方も表示・読み上げ時にはカタカナに統一する。
 for(const k of Object.keys(dict))dict[k]=toKatakana(dict[k]);
@@ -60,10 +62,14 @@ function makeChunks(t,pos){
 function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="speaking">'+esc(t.slice(c.a,c.b))+'</span>'+esc(t.slice(c.b));let s=ed.querySelector('.speaking');if(s){let r=s.getBoundingClientRect(),e=ed.getBoundingClientRect();if(r.top<e.top||r.bottom>e.bottom)s.scrollIntoView({block:'center'})}}
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';count()}
 function replaceWords(t){for(let k of Object.keys(dict).sort((a,b)=>b.length-a.length))t=t.split(k).join(dict[k]);return t}
-function next(){if(!active||idx>=chunks.length){finish();return}let c=chunks[idx];paint(c);let u=new SpeechSynthesisUtterance(replaceWords(c.t));u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;u.onend=()=>{if(active){idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
+function next(){if(!active||idx>=chunks.length){updateProgress(totalChars());finish();return}let c=chunks[idx];paint(c);updateProgress(Array.from(text().slice(0,c.a)).length+1);const spoken=replaceWords(c.t);let u=new SpeechSynthesisUtterance(spoken);u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;
+// 辞書置換がない場合は、音声境界イベントで読み上げ位置を細かく表示する。
+// 辞書置換がある場合は文字位置がずれるため、短い発話単位の先頭位置を表示する。
+if(spoken===c.t)u.onboundary=e=>{if(active&&typeof e.charIndex==='number')updateProgress(Array.from(text().slice(0,c.a+e.charIndex)).length+1)};
+u.onend=()=>{if(active){updateProgress(Array.from(text().slice(0,c.b)).length);idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
 $('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textContent='読み上げ中';return}const liveCaret=caret();let p=liveCaret===null?savedCaret:liveCaret;if(liveCaret!==null)savedCaret=liveCaret;synth.cancel();const sourceText=text();const endOfText=sourceText.replace(/\s+$/,'').length;
 // 末尾位置なら先頭へ戻し、途中位置なら保存した位置から開始する。
-p=Math.max(0,Math.min(p,endOfText));if(p>=endOfText)p=0;chunks=makeChunks(sourceText,p);if(!chunks.length&&sourceText.trim()){chunks=makeChunks(sourceText,0)}if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;active=true;$('status').textContent='読み上げ中';next()};
+p=Math.max(0,Math.min(p,endOfText));if(p>=endOfText)p=0;chunks=makeChunks(sourceText,p);if(!chunks.length&&sourceText.trim()){chunks=makeChunks(sourceText,0)}if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;progressPos=Array.from(sourceText.slice(0,p)).length;active=true;$('status').textContent='読み上げ中';next()};
 $('pause').onclick=()=>{if(active&&!paused){synth.pause();paused=true;$('status').textContent='一時停止中'}};$('stop').onclick=()=>{synth.cancel();finish()};
 // 個別音声（utterance.voice）は指定しない。
 // iOSの「読み上げコンテンツ」で選択された音声設定をOS側に委ねる。
@@ -106,7 +112,7 @@ $('import').onchange=async e=>{const file=e.target.files&&e.target.files[0];if(!
 $('clear').addEventListener('click',e=>{
   // iPhone Safari対策：読み上げを無効化してから、編集欄・保存データを明示的に空にする。
   e.preventDefault();e.stopPropagation();
-  active=false;paused=false;chunks=[];idx=0;
+  active=false;paused=false;chunks=[];idx=0;progressPos=0;
   synth.cancel();
   ed.blur();
   // replaceChildren() is unavailable in older iOS Safari (including iOS 12).
@@ -115,6 +121,6 @@ $('clear').addEventListener('click',e=>{
   localStorage.removeItem('jpText');
   const selection=window.getSelection();if(selection)selection.removeAllRanges();
   $('status').textContent='待機中';$('total').textContent='0';
-  count();
+  count();updateProgress(0);
 });render();
 if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
