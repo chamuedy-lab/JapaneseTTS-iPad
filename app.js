@@ -1,19 +1,34 @@
 const $=x=>document.getElementById(x), ed=$('editor'), synth=window.speechSynthesis;
 let dict=JSON.parse(localStorage.jpDict||'{}'),chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0,progressPos=0;
 function text(){
-  // iOS Safari can return an empty innerText for contenteditable even when textContent has text.
-  // Prefer innerText when it contains text (to retain visual line breaks), otherwise fall back.
-  const raw=ed.textContent||'';
-  if(!raw && !ed.querySelector('img,video,audio')) return '';
-  const rendered=typeof ed.innerText==='string'?ed.innerText:'';
-  const value=rendered.length?rendered:raw;
+  // contenteditableの取得結果がiOS Safariで空になる場合に備え、複数の方法で本文を取得する。
+  let value='';
+  try{if(typeof ed.innerText==='string')value=ed.innerText}catch(_){}
+  if(!value){try{value=ed.textContent||''}catch(_){}}
+  if(!value){
+    try{const range=document.createRange();range.selectNodeContents(ed);value=range.toString()||''}catch(_){}
+  }
+  if(!value && ed.innerHTML){
+    // BRやブロック要素の改行を保ちながらHTMLから文字列を復元する。
+    const holder=document.createElement('div');holder.innerHTML=ed.innerHTML;
+    holder.querySelectorAll('br').forEach(br=>br.replaceWith(document.createTextNode('\n')));
+    holder.querySelectorAll('div,p,li').forEach(el=>el.appendChild(document.createTextNode('\n')));
+    value=holder.textContent||'';
+  }
   const normalized=String(value||'').replace(/\r/g,'').replace(/\u200b/g,'').replace(/\ufeff/g,'');
-  if(!normalized.replace(/[\s\u00a0]/g,'')) return '';
-  return normalized;
+  return normalized.replace(/^[\n]+|[\n]+$/g,'');
 }function totalChars(){return Array.from(text()).length}
-function updateProgress(pos){progressPos=Math.max(0,Math.min(totalChars(),pos|0));$('progress').textContent=`${progressPos.toLocaleString('ja-JP')}/${totalChars().toLocaleString('ja-JP')}文字目`}
+function updateProgress(pos){const total=totalChars();progressPos=Math.max(0,Math.min(total,Number(pos)||0));$('progress').textContent=`${progressPos.toLocaleString('ja-JP')}/${total.toLocaleString('ja-JP')}文字目`}
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-ed.textContent=localStorage.jpText||'';function count(){$('total').textContent=totalChars();updateProgress(progressPos)}ed.oninput=()=>{localStorage.jpText=text();rememberCaret();count()};count();
+ed.textContent=localStorage.jpText||'';
+function count(){const total=totalChars();$('total').textContent=total.toLocaleString('ja-JP');updateProgress(progressPos)}
+function syncEditor(){const value=text();localStorage.jpText=value;rememberCaret();count()}
+ed.addEventListener('input',syncEditor);
+ed.addEventListener('keyup',syncEditor);
+ed.addEventListener('compositionend',()=>setTimeout(syncEditor,0));
+ed.addEventListener('paste',()=>setTimeout(syncEditor,0));
+ed.addEventListener('drop',()=>setTimeout(syncEditor,0));
+count();
 function toKatakana(s){return String(s).replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60))}
 // 以前に登録した読み方も表示・読み上げ時にはカタカナに統一する。
 for(const k of Object.keys(dict))dict[k]=toKatakana(dict[k]);
