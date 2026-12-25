@@ -1,9 +1,12 @@
 const $=x=>document.getElementById(x), ed=$('editor'), synth=window.speechSynthesis;
 let dict=JSON.parse(localStorage.jpDict||'{}'),chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0,progressPos=0;
 function text(){
-  // iOS 12 Safari can report a newline for an otherwise empty contenteditable.
-  if(!ed.textContent && !ed.querySelector('img,video,audio')) return '';
-  const value=typeof ed.innerText==='string'?ed.innerText:ed.textContent;
+  // iOS Safari can return an empty innerText for contenteditable even when textContent has text.
+  // Prefer innerText when it contains text (to retain visual line breaks), otherwise fall back.
+  const raw=ed.textContent||'';
+  if(!raw && !ed.querySelector('img,video,audio')) return '';
+  const rendered=typeof ed.innerText==='string'?ed.innerText:'';
+  const value=rendered.length?rendered:raw;
   const normalized=String(value||'').replace(/\r/g,'').replace(/\u200b/g,'').replace(/\ufeff/g,'');
   if(!normalized.replace(/[\s\u00a0]/g,'')) return '';
   return normalized;
