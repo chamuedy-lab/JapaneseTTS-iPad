@@ -1,5 +1,5 @@
 const $=x=>document.getElementById(x), ed=$('editor'), synth=window.speechSynthesis;
-let dict=JSON.parse(localStorage.jpDict||'{}'),voices=[],voiceOptions=[],chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0;
+let dict=JSON.parse(localStorage.jpDict||'{}'),chunks=[],idx=0,active=false,paused=false,editingWord=null,savedCaret=0;
 function text(){
   // iOS 12 Safari can report a newline for an otherwise empty contenteditable.
   if(!ed.textContent && !ed.querySelector('img,video,audio')) return '';
@@ -32,67 +32,26 @@ function makeChunks(t,pos){let out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g,m;
 function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="speaking">'+esc(t.slice(c.a,c.b))+'</span>'+esc(t.slice(c.b));let s=ed.querySelector('.speaking');if(s){let r=s.getBoundingClientRect(),e=ed.getBoundingClientRect();if(r.top<e.top||r.bottom>e.bottom)s.scrollIntoView({block:'center'})}}
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';count()}
 function replaceWords(t){for(let k of Object.keys(dict).sort((a,b)=>b.length-a.length))t=t.split(k).join(dict[k]);return t}
-function next(){if(!active||idx>=chunks.length){finish();return}let c=chunks[idx];paint(c);let u=new SpeechSynthesisUtterance(replaceWords(c.t));u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;let v=getSelectedVoice();if(v){u.voice=v;u.lang=v.lang||'ja-JP'}u.onend=()=>{if(active){idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
+function next(){if(!active||idx>=chunks.length){finish();return}let c=chunks[idx];paint(c);let u=new SpeechSynthesisUtterance(replaceWords(c.t));u.lang='ja-JP';u.rate=+$('rate').value;u.pitch=+$('pitch').value;u.onend=()=>{if(active){idx++;next()}};u.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)){finish();$('status').textContent='音声エラー'}};synth.speak(u)}
 $('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textContent='読み上げ中';return}const liveCaret=caret();let p=liveCaret===null?savedCaret:liveCaret;if(liveCaret!==null)savedCaret=liveCaret;synth.cancel();const sourceText=text();const endOfText=sourceText.replace(/\s+$/,'').length;
 // 末尾位置なら先頭へ戻し、途中位置なら保存した位置から開始する。
 p=Math.max(0,Math.min(p,endOfText));if(p>=endOfText)p=0;chunks=makeChunks(sourceText,p);if(!chunks.length&&sourceText.trim()){chunks=makeChunks(sourceText,0)}if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;active=true;$('status').textContent='読み上げ中';next()};
 $('pause').onclick=()=>{if(active&&!paused){synth.pause();paused=true;$('status').textContent='一時停止中'}};$('stop').onclick=()=>{synth.cancel();finish()};
-function voiceIdentity(v){return [v.voiceURI||'',v.name||'',v.lang||''].join('\u241f')}
-function getSelectedVoice(){
-  const value=$('voice').value;
-  if(value==='')return null;
-  const n=Number(value);
-  if(!Number.isInteger(n)||!voiceOptions[n])return null;
-  const wanted=voiceOptions[n];
-  // iOS 12 SafariではgetVoices()が返す音声オブジェクトが更新されることがある。
-  // 一覧作成時の古いオブジェクトではなく、発話直前に最新の一覧から取り直す。
-  const fresh=Array.from(synth.getVoices()||[]);
-  return fresh.find(v=>voiceIdentity(v)===voiceIdentity(wanted)) ||
-    fresh.find(v=>(v.name||'')===(wanted.name||'')&&(v.lang||'')===(wanted.lang||'')) || null;
-}
-function updateVoiceInfo(){const n=voiceOptions.length;if(n){$('voiceInfo').textContent=`Safariが公開している日本語音声：${n}件。選択した音声はこのiPadに保存されます。`;}else{$('voiceInfo').textContent='Safariから日本語音声を取得できていません。［一覧を更新］を押してください。';}}
-function voiceLoad(){
-  const current=getSelectedVoice();
-  const wanted=current?voiceIdentity(current):(localStorage.jpVoiceKey||'');
-  const fetched=Array.from(synth.getVoices()||[]);
-  if(fetched.length)voices=fetched;
-  voiceOptions=voices.filter(v=>/^ja(?:-|$)/i.test(v.lang||''));
-  const select=$('voice');
-  select.innerHTML='';
-  const automatic=document.createElement('option');automatic.value='';automatic.textContent='システム標準（日本語）';select.append(automatic);
-  voiceOptions.forEach((v,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=`${v.name||'名称不明'}（${v.lang||'言語不明'}${v.localService===false?'・ネットワーク':'・端末内'}）`;select.append(o)});
-  const found=voiceOptions.findIndex(v=>voiceIdentity(v)===wanted);
-  select.value=found>=0?String(found):'';
-  updateVoiceInfo();
-}
-function refreshVoiceList(){voiceLoad();setTimeout(voiceLoad,300);setTimeout(voiceLoad,1200);}
-voiceLoad();
-if(typeof synth.addEventListener==='function')synth.addEventListener('voiceschanged',voiceLoad);
-synth.onvoiceschanged=voiceLoad;
-$('voice').onchange=()=>{const v=getSelectedVoice();if(v)localStorage.jpVoiceKey=voiceIdentity(v);else delete localStorage.jpVoiceKey;updateVoiceInfo()};
-$('refreshVoices').onclick=refreshVoiceList;
+// 個別音声の指定は行わず、iOS/Safariが提供する日本語標準音声を使用する。
+// これにより、一覧に表示されても実際には切り替わらない音声を選ばせない。
 $('testVoice').onclick=()=>{
   synth.cancel();
   if(active)finish();
-  const selected=$('voice').value!=='';
-  const u=new SpeechSynthesisUtterance('これは選択した音声の試聴です。日本語の読み上げを確認しています。');
-  u.rate=+$('rate').value;u.pitch=+$('pitch').value;
-  const v=getSelectedVoice();
-  if(selected&&!v){$('status').textContent='選択音声を再取得できません。音声一覧を更新してください。';return}
-  if(v){u.voice=v;u.lang=v.lang||'ja-JP'}else{u.lang='ja-JP'}
-  $('status').textContent=v?('音声試聴中：'+(v.name||'選択音声')):'音声試聴中：システム標準';
+  const u=new SpeechSynthesisUtterance('これは日本語標準音声の試聴です。読み上げの声を確認しています。');
+  u.lang='ja-JP';
+  u.rate=+$('rate').value;
+  u.pitch=+$('pitch').value;
+  $('status').textContent='日本語標準音声を試聴中';
   u.onend=()=>{$('status').textContent='待機中'};
   u.onerror=()=>{$('status').textContent='音声エラー'};
-  // cancel()直後のspeak()が反映されにくい旧Safari向けに、短い間隔を置く。
-  setTimeout(()=>{const latest=v?getVoiceByIdentity(v):null;if(v&&!latest){$('status').textContent='選択音声が利用できません';return}if(latest){u.voice=latest;u.lang=latest.lang||'ja-JP'}synth.speak(u)},120);
+  // iOS 12 Safariではcancel直後の発話が不安定な場合があるため短く待つ。
+  setTimeout(()=>synth.speak(u),120);
 };
-function getVoiceByIdentity(target){
-  const list=Array.from(synth.getVoices()||[]);
-  return list.find(x=>voiceIdentity(x)===voiceIdentity(target)) ||
-    list.find(x=>(x.name||'')===(target.name||'')&&(x.lang||'')===(target.lang||'')) || null;
-}
-addEventListener('pageshow',refreshVoiceList);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshVoiceList()});
 for(let [id,key,def] of [['rate','jpRate','1'],['pitch','jpPitch','1']]){let el=$(id);el.value=localStorage[key]||def;let out=$(id+'V');let upd=()=>{out.textContent=(+el.value).toFixed(2);localStorage[key]=el.value};el.oninput=upd;upd()}
 function render(){let root=$('entries'),q=$('dictSearch').value.trim().toLocaleLowerCase();root.innerHTML='';let keys=Object.keys(dict).sort().filter(k=>k.toLocaleLowerCase().includes(q)||String(dict[k]).toLocaleLowerCase().includes(q));$('dictCount').textContent=`${keys.length}語 / ${Object.keys(dict).length}語`;if(!keys.length){root.textContent=q?'該当する辞書がありません。':'辞書はまだ登録されていません。';return}for(let k of keys){let row=document.createElement('div');row.className='entry';let span=document.createElement('span');span.className='entryText';span.textContent=k+' → '+dict[k];let actions=document.createElement('div');actions.className='entryActions';let edit=document.createElement('button');edit.type='button';edit.className='editBtn';edit.textContent='編集';edit.onclick=()=>startEdit(k);let del=document.createElement('button');del.type='button';del.className='deleteBtn';del.textContent='削除';del.onclick=()=>{if(confirm(`「${k}」を削除しますか？`)){delete dict[k];if(editingWord===k)cancelEdit();saveDict()}};actions.append(edit,del);row.append(span,actions);root.append(row)}}
 function saveDict(){localStorage.jpDict=JSON.stringify(dict);render()}
