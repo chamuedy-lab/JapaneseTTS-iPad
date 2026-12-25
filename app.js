@@ -37,19 +37,22 @@ $('play').onclick=()=>{if(paused){synth.resume();paused=false;$('status').textCo
 // 末尾位置なら先頭へ戻し、途中位置なら保存した位置から開始する。
 p=Math.max(0,Math.min(p,endOfText));if(p>=endOfText)p=0;chunks=makeChunks(sourceText,p);if(!chunks.length&&sourceText.trim()){chunks=makeChunks(sourceText,0)}if(!chunks.length){alert('読み上げる文章がありません。');return}idx=0;active=true;$('status').textContent='読み上げ中';next()};
 $('pause').onclick=()=>{if(active&&!paused){synth.pause();paused=true;$('status').textContent='一時停止中'}};$('stop').onclick=()=>{synth.cancel();finish()};
-// 個別音声の指定は行わず、iOS/Safariが提供する日本語標準音声を使用する。
-// これにより、一覧に表示されても実際には切り替わらない音声を選ばせない。
+// 個別音声（utterance.voice）は指定しない。
+// iOSの「読み上げコンテンツ」で選択された音声設定をOS側に委ねる。
+// Siri音声はWeb Speech APIから直接指定できないが、Siri音声が設定されている場合の
+// 同一言語の代替音声はiOS側の処理に任せる。ja-JPだけを指定してOSの選択を尊重する。
 $('testVoice').onclick=()=>{
   synth.cancel();
   if(active)finish();
-  const u=new SpeechSynthesisUtterance('これは日本語標準音声の試聴です。読み上げの声を確認しています。');
+  const u=new SpeechSynthesisUtterance('これは端末の設定音声の試聴です。日本語の読み上げを確認しています。');
   u.lang='ja-JP';
   u.rate=+$('rate').value;
   u.pitch=+$('pitch').value;
-  $('status').textContent='日本語標準音声を試聴中';
+  $('status').textContent='端末の設定音声を試聴中';
   u.onend=()=>{$('status').textContent='待機中'};
   u.onerror=()=>{$('status').textContent='音声エラー'};
   // iOS 12 Safariではcancel直後の発話が不安定な場合があるため短く待つ。
+  // u.voiceは設定しない（端末側の音声設定を優先する）。
   setTimeout(()=>synth.speak(u),120);
 };
 for(let [id,key,def] of [['rate','jpRate','1'],['pitch','jpPitch','1']]){let el=$(id);el.value=localStorage[key]||def;let out=$(id+'V');let upd=()=>{out.textContent=(+el.value).toFixed(2);localStorage[key]=el.value};el.oninput=upd;upd()}
