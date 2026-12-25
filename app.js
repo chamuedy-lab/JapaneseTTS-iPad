@@ -9,7 +9,9 @@ function text(){
   return normalized;
 }function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 ed.textContent=localStorage.jpText||'';function count(){$('total').textContent=Array.from(text()).length}ed.oninput=()=>{localStorage.jpText=text();rememberCaret();count()};count();
-function toKatakana(s){return s.replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60))}
+function toKatakana(s){return String(s).replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+0x60))}
+// 以前に登録した読み方も表示・読み上げ時にはカタカナに統一する。
+for(const k of Object.keys(dict))dict[k]=toKatakana(dict[k]);
 function validReading(s){return /^[ァ-ヺー・\u3000 ]+$/.test(s)}
 function caret(){const s=window.getSelection();if(!s||!s.rangeCount)return null;const r=s.getRangeAt(0);if(!ed.contains(r.startContainer))return null;try{const p=document.createRange();p.selectNodeContents(ed);p.setEnd(r.startContainer,r.startOffset);return p.toString().length}catch(_){return null}}
 function rememberCaret(){
@@ -28,7 +30,33 @@ document.addEventListener('touchstart',function(e){
 ed.addEventListener('blur',rememberCaret,true);
 if('onpointerdown' in window)$('play').addEventListener('pointerdown',()=>rememberCaret());
 $('play').addEventListener('touchstart',()=>rememberCaret(),{passive:true});
-function makeChunks(t,pos){let out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g,m;while(m=re.exec(t)){const end=m.index+m[0].length;if(end<=pos||!m[0].trim())continue;const start=Math.max(m.index,pos);const part=t.slice(start,end);if(part.trim())out.push({a:start,b:end,t:part})}return out}
+// iPadOS 15系では長いSpeechSynthesisUtteranceが途中で終了することがあるため、
+// 句読点単位に加えて、1発話を短く分割する（元文章の位置情報は維持）。
+function makeChunks(t,pos){
+  const out=[],re=/[^。！？!?\n]+[。！？!?\n]*/g;let m;
+  const MAX=100;
+  while((m=re.exec(t))){
+    const sentenceStart=m.index,sentenceEnd=m.index+m[0].length;
+    if(sentenceEnd<=pos||!m[0].trim())continue;
+    let start=Math.max(sentenceStart,pos);
+    while(start<sentenceEnd){
+      let end=Math.min(start+MAX,sentenceEnd);
+      if(end<sentenceEnd){
+        // 可能なら読点・句点などの自然な区切りで分割する。
+        const window=t.slice(start,end);
+        const boundary=Math.max(window.lastIndexOf('、'),window.lastIndexOf('。'),window.lastIndexOf('！'),window.lastIndexOf('？'),window.lastIndexOf(','),window.lastIndexOf(';'),window.lastIndexOf('：'));
+        if(boundary>=Math.floor(MAX*0.45))end=start+boundary+1;
+        // UTF-16のサロゲートペアを途中で分断しない。
+        const code=t.charCodeAt(end-1);if(code>=0xD800&&code<=0xDBFF)end--;
+      }
+      if(end<=start)end=Math.min(start+2,sentenceEnd);
+      const part=t.slice(start,end);
+      if(part.trim())out.push({a:start,b:end,t:part});
+      start=end;
+    }
+  }
+  return out;
+}
 function paint(c){let t=text();ed.innerHTML=esc(t.slice(0,c.a))+'<span class="speaking">'+esc(t.slice(c.a,c.b))+'</span>'+esc(t.slice(c.b));let s=ed.querySelector('.speaking');if(s){let r=s.getBoundingClientRect(),e=ed.getBoundingClientRect();if(r.top<e.top||r.bottom>e.bottom)s.scrollIntoView({block:'center'})}}
 function restore(){ed.textContent=text()}function finish(){active=false;paused=false;chunks=[];restore();$('status').textContent='待機中';count()}
 function replaceWords(t){for(let k of Object.keys(dict).sort((a,b)=>b.length-a.length))t=t.split(k).join(dict[k]);return t}
@@ -61,9 +89,13 @@ function render(){let root=$('entries'),q=$('dictSearch').value.trim().toLocaleL
 function saveDict(){localStorage.jpDict=JSON.stringify(dict);render()}
 function cancelEdit(){editingWord=null;$('word').value='';$('reading').value='';$('add').textContent='登録';$('cancelEdit').textContent='キャンセル'}
 function startEdit(k){editingWord=k;$('word').value=k;$('reading').value=dict[k];$('add').textContent='更新';$('cancelEdit').textContent='編集をキャンセル';$('word').focus();$('dictForm').scrollIntoView({behavior:'smooth',block:'center'})}
-// IME入力中に文字を書き換えると、iPad Safariの日本語変換が乱れるため、入力中は変更しない。
-// 入力欄からフォーカスが外れた時点でひらがなをカタカナへ変換する。
-$('reading').addEventListener('blur',e=>{const el=e.target;const start=el.selectionStart,end=el.selectionEnd;const next=toKatakana(el.value);if(el.value!==next){el.value=next;try{el.setSelectionRange(Math.min(start,next.length),Math.min(end,next.length))}catch(_){}}});
+// 日本語IMEの変換中は候補操作を妨げず、確定した直後にカタカナへ統一する。
+let readingComposing=false;
+function normalizeReadingField(el){const start=el.selectionStart,end=el.selectionEnd;const next=toKatakana(el.value);if(el.value!==next){el.value=next;try{el.setSelectionRange(Math.min(start,next.length),Math.min(end,next.length))}catch(_){}}}
+$('reading').addEventListener('compositionstart',()=>{readingComposing=true});
+$('reading').addEventListener('compositionend',e=>{readingComposing=false;normalizeReadingField(e.target)});
+$('reading').addEventListener('input',e=>{if(!readingComposing&&!e.isComposing)normalizeReadingField(e.target)});
+$('reading').addEventListener('blur',e=>normalizeReadingField(e.target));
 $('add').onclick=()=>{let w=$('word').value.trim(),r=toKatakana($('reading').value.trim());$('reading').value=r;if(!w||!r)return alert('登録文字と読み方を入力してください。');if(!validReading(r))return alert('読み方はカタカナのみ入力できます。長音「ー」や中点「・」は使用できます。');if(editingWord!==null&&editingWord!==w)delete dict[editingWord];dict[w]=r;cancelEdit();saveDict()};$('cancelEdit').onclick=cancelEdit;$('dictSearch').addEventListener('input',render);
 function csvCell(value){return '"'+String(value).replace(/"/g,'""')+'"'}
 $('export').onclick=()=>{const rows=[['登録文字','読み方'],...Object.keys(dict).sort().map(k=>[k,dict[k]])];const csv='\uFEFF'+rows.map(row=>row.map(csvCell).join(',')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='専門用語辞書.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)};
